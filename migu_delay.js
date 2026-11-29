@@ -3,7 +3,7 @@
 // @namespace    migu-live-delay
 // @version      5.5
 // @description  咪咕直播固定 Delay，阻止播放器自動追返 LIVE
-// @match        https://www.miguvideo.com/p/live/*
+// @match        https://www.miguvideo.com/p/*
 // @grant        none
 // @run-at       document-start
 // ==/UserScript==
