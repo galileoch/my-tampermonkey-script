@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YYZB LiveRoom - Video Full Window No Chat Keep Controls
 // @namespace    https://tampermonkey.net/
-// @version      1.2
+// @version      1.3
 // @description  Hide chat box, make video use full window, keep DPlayer controls
 // @author       You
 // @include      *://7zb*.com/room/*
@@ -168,6 +168,12 @@
       pointer-events: none !important;
     }
 
+    /* Hide the integrated toggle along with its parent control bar. */
+    #bottomCtrl.tm-hide #tm-video-full-window-toggle {
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+
     /* 確保 bottomCtrl 嘅彈出選單（例如高清度）唔會被遮擋或向下彈出畫面外 */
     #bottomCtrl .select-opt,
     #bottomCtrl .emoji-panel,
@@ -199,6 +205,7 @@
       activeVideo = video;
       player.classList.remove('dplayer-hide-controller');
       window.dispatchEvent(new Event('resize'));
+      showControls();
       return true;
   }
 
@@ -219,7 +226,8 @@
       const button = document.getElementById(TOGGLE_ID);
       if (!button) return;
       button.textContent = wideMode ? 'Wide ON' : 'Wide OFF';
-      button.style.background = wideMode ? '#1677ff' : '#555';
+      button.style.color = wideMode ? '#438aff' : '#fff';
+      button.style.borderColor = wideMode ? '#438aff' : '#aaa';
       button.setAttribute('aria-pressed', String(wideMode));
       button.title = wideMode ? 'Restore original layout (F8)' : 'Enable wide video (F8)';
   }
@@ -241,43 +249,63 @@
   }
 
   function createToggle() {
-      if (!document.body || document.getElementById(TOGGLE_ID)) return;
+      const bar = document.querySelector('#bottomCtrl .bottomCtrlRight.inRoom');
+      if (!bar || document.getElementById(TOGGLE_ID)) return false;
+
       const button = document.createElement('button');
       button.id = TOGGLE_ID;
       button.type = 'button';
       Object.assign(button.style, {
-          position: 'fixed',
-          top: '12px',
-          right: '12px',
-          zIndex: '2147483647',
-          padding: '7px 12px',
-          border: '1px solid rgba(255,255,255,.45)',
-          borderRadius: '6px',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: '0',
+          boxSizing: 'border-box',
+          height: '24px',
+          margin: '0 8px',
+          padding: '0 6px',
+          border: '1px solid #aaa',
+          borderRadius: '2px',
+          background: 'transparent',
           color: '#fff',
-          font: 'bold 13px Arial, sans-serif',
-          cursor: 'pointer',
-          boxShadow: '0 2px 8px rgba(0,0,0,.35)'
+          font: '12px Arial, sans-serif',
+          whiteSpace: 'nowrap',
+          verticalAlign: 'middle',
+          cursor: 'pointer'
       });
-      button.addEventListener('click', () => setWideMode(!wideMode));
-      document.body.appendChild(button);
+      button.addEventListener('click', (e) => {
+          e.stopPropagation();
+          setWideMode(!wideMode);
+      });
+
+      // Put the toggle immediately before the existing fullscreen control.
+      const fullscreen = bar.querySelector('.video-full');
+      if (fullscreen && fullscreen.parentNode === bar) {
+          bar.insertBefore(button, fullscreen);
+      } else {
+          bar.appendChild(button);
+      }
       updateButton();
+      return true;
   }
 
-  createToggle();
-  applyLayout();
+  function syncLayout() {
+      const inserted = createToggle();
+      if (wideMode && applyLayout() && inserted) showControls();
+  }
 
-  const observer = new MutationObserver(() => {
-      createToggle();
-      if (wideMode) applyLayout();
-  });
+  syncLayout();
+
+  const observer = new MutationObserver(syncLayout);
 
   observer.observe(document.documentElement, {
       childList: true,
       subtree: true
   });
 
-  // Only force controls while wide mode is enabled.
-  document.addEventListener('mousemove', () => {
+  // The toggle inherits the native bar's visibility in normal mode.
+  // In wide mode, show all controls together and hide after 2.5 seconds.
+  function showControls() {
       if (!wideMode) return;
 
       const player = document.querySelector('#dplayer');
@@ -309,7 +337,10 @@
           if (bottomCtrl) bottomCtrl.classList.add('tm-hide');
           controlTimer = null;
       }, 2500);
-  });
+  }
+
+  document.addEventListener('mousemove', showControls);
+  document.addEventListener('pointerdown', showControls, { passive: true });
 
   // F8 and the visible toggle share one state.
   document.addEventListener('keydown', (e) => {
