@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         YYZB LiveRoom - Video Full Window No Chat Keep Controls
 // @namespace    https://tampermonkey.net/
-// @version      1.1
+// @version      1.2
 // @description  Hide chat box, make video use full window, keep DPlayer controls
 // @author       You
 // @include      *://7zb*.com/room/*
 // @include      *://yyzb*.live/room/*
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -14,6 +15,16 @@
   'use strict';
 
   const STYLE_ID = 'tm-video-full-window-keep-controls';
+
+  const TOGGLE_ID = 'tm-video-full-window-toggle';
+  const STORAGE_KEY = 'yyzbWideMode';
+  let wideMode = GM_getValue(STORAGE_KEY, true);
+  let activePlayer = null;
+  let activeVideo = null;
+  let controlTimer = null;
+  let controlPlayer = null;
+  let controlBottom = null;
+  let addedShowController = false;
 
   function addStyleOnce() {
       if (document.getElementById(STYLE_ID)) return;
@@ -173,36 +184,91 @@
   }
 
   function applyLayout() {
+      if (!wideMode) return false;
+
       const player = document.querySelector('#dplayer');
       const video = document.querySelector('#dplayerVideo, #dplayer video, video[name="videoElement"], video.centeredVideo');
-
       if (!player || !video) return false;
 
+      // Avoid triggering resize on every chat or player mutation.
+      if (document.getElementById(STYLE_ID) &&
+          player === activePlayer && video === activeVideo) return true;
+
       addStyleOnce();
-
-      // 避免 DPlayer 進入 hide-controller 後整條控制列消失太耐
+      activePlayer = player;
+      activeVideo = video;
       player.classList.remove('dplayer-hide-controller');
-
       window.dispatchEvent(new Event('resize'));
       return true;
   }
 
-  function waitAndApply() {
-      let tries = 0;
-
-      const timer = setInterval(() => {
-          tries++;
-
-          if (applyLayout() || tries > 60) {
-              clearInterval(timer);
-          }
-      }, 500);
+  function resetControls() {
+      clearTimeout(controlTimer);
+      controlTimer = null;
+      if (controlPlayer && addedShowController) {
+          controlPlayer.classList.remove('dplayer-show-controller');
+      }
+      if (controlBottom) controlBottom.classList.remove('tm-hide');
+      document.querySelector('#bottomCtrl')?.classList.remove('tm-hide');
+      controlPlayer = null;
+      controlBottom = null;
+      addedShowController = false;
   }
 
-  waitAndApply();
+  function updateButton() {
+      const button = document.getElementById(TOGGLE_ID);
+      if (!button) return;
+      button.textContent = wideMode ? 'Wide ON' : 'Wide OFF';
+      button.style.background = wideMode ? '#1677ff' : '#555';
+      button.setAttribute('aria-pressed', String(wideMode));
+      button.title = wideMode ? 'Restore original layout (F8)' : 'Enable wide video (F8)';
+  }
+
+  function setWideMode(enabled) {
+      wideMode = enabled;
+      GM_setValue(STORAGE_KEY, wideMode);
+      updateButton();
+
+      if (wideMode) {
+          applyLayout();
+      } else {
+          resetControls();
+          document.getElementById(STYLE_ID)?.remove();
+          activePlayer = null;
+          activeVideo = null;
+          window.dispatchEvent(new Event('resize'));
+      }
+  }
+
+  function createToggle() {
+      if (!document.body || document.getElementById(TOGGLE_ID)) return;
+      const button = document.createElement('button');
+      button.id = TOGGLE_ID;
+      button.type = 'button';
+      Object.assign(button.style, {
+          position: 'fixed',
+          top: '12px',
+          right: '12px',
+          zIndex: '2147483647',
+          padding: '7px 12px',
+          border: '1px solid rgba(255,255,255,.45)',
+          borderRadius: '6px',
+          color: '#fff',
+          font: 'bold 13px Arial, sans-serif',
+          cursor: 'pointer',
+          boxShadow: '0 2px 8px rgba(0,0,0,.35)'
+      });
+      button.addEventListener('click', () => setWideMode(!wideMode));
+      document.body.appendChild(button);
+      updateButton();
+  }
+
+  createToggle();
+  applyLayout();
 
   const observer = new MutationObserver(() => {
-      applyLayout();
+      createToggle();
+      if (wideMode) applyLayout();
   });
 
   observer.observe(document.documentElement, {
@@ -210,40 +276,46 @@
       subtree: true
   });
 
-  // 滑鼠郁動時強制叫返 control bar 出嚟
+  // Only force controls while wide mode is enabled.
   document.addEventListener('mousemove', () => {
+      if (!wideMode) return;
+
       const player = document.querySelector('#dplayer');
       const bottomCtrl = document.querySelector('#bottomCtrl');
 
+      if (player !== controlPlayer || bottomCtrl !== controlBottom) {
+          resetControls();
+          controlPlayer = player;
+          controlBottom = bottomCtrl;
+      }
+
       if (player) {
           player.classList.remove('dplayer-hide-controller');
-          player.classList.add('dplayer-show-controller');
+          if (!player.classList.contains('dplayer-show-controller')) {
+              player.classList.add('dplayer-show-controller');
+              addedShowController = true;
+          }
       }
 
-      if (bottomCtrl) {
-          bottomCtrl.classList.remove('tm-hide');
-      }
+      if (bottomCtrl) bottomCtrl.classList.remove('tm-hide');
 
-      clearTimeout(window.__tmDplayerControlTimer);
-      window.__tmDplayerControlTimer = setTimeout(() => {
-          if (player) player.classList.remove('dplayer-show-controller');
+      clearTimeout(controlTimer);
+      controlTimer = setTimeout(() => {
+          if (!wideMode) return;
+          if (player && addedShowController) {
+              player.classList.remove('dplayer-show-controller');
+          }
+          addedShowController = false;
           if (bottomCtrl) bottomCtrl.classList.add('tm-hide');
+          controlTimer = null;
       }, 2500);
   });
 
-  // F8 toggle
+  // F8 and the visible toggle share one state.
   document.addEventListener('keydown', (e) => {
-      if (e.key === 'F8') {
-          const style = document.getElementById(STYLE_ID);
-
-          if (style) {
-              style.remove();
-              document.documentElement.style.overflow = '';
-              document.body.style.overflow = '';
-          } else {
-              addStyleOnce();
-              applyLayout();
-          }
+      if (e.key === 'F8' && !e.repeat) {
+          e.preventDefault();
+          setWideMode(!wideMode);
       }
   });
 })();
