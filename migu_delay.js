@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Migu Live Delay Lock
 // @namespace    migu-live-delay
-// @version      5.5
+// @version      5.6
 // @description  咪咕直播固定 Delay，阻止播放器自動追返 LIVE
 // @match        https://www.miguvideo.com/p/*
 // @grant        none
@@ -15,6 +15,10 @@
     const KEY_DELAY = 'migu_delay_lock_seconds_v5';
     const KEY_ENABLED = 'migu_delay_lock_enabled_v5';
     const KEY_MINIMIZED = 'migu_delay_lock_minimized_v5';
+    const KEY_WIDE = 'migu_delay_wide_mode';
+    let wideEnabled = localStorage.getItem(KEY_WIDE) === 'true';
+    let widePlayer = null;
+    let wideAncestors = [];
 
     let delaySeconds = parseFloat(
         localStorage.getItem(KEY_DELAY) ?? DEFAULT_DELAY
@@ -335,6 +339,70 @@
         }
     }
 
+    // Wide Mode: enlarge the existing player without moving/recreating the video.
+    function clearWideLayout() {
+        if (widePlayer) {
+            widePlayer.classList.remove('mdl-wide-player');
+        }
+        wideAncestors.forEach(el => el.classList.remove('mdl-wide-ancestor'));
+        widePlayer = null;
+        wideAncestors = [];
+        document.documentElement.classList.remove('mdl-wide-active');
+    }
+
+    function syncWideLayout() {
+        // Leave native fullscreen alone; restore Wide Mode when it exits.
+        if (!wideEnabled || document.fullscreenElement || !document.body) {
+            if (widePlayer) clearWideLayout();
+            return;
+        }
+
+        const video = getMainVideo();
+        const player = video && (
+            video.closest('#mod-player, .mod-player') ||
+            video.closest('.video-wrapper, .mg_player_wrapper') ||
+            video
+        );
+
+        if (!player || !player.isConnected) {
+            if (widePlayer) clearWideLayout();
+            return;
+        }
+
+        const ancestors = [];
+        for (let el = player.parentElement; el && el !== document.body &&
+            el !== document.documentElement; el = el.parentElement) {
+            ancestors.push(el);
+        }
+
+        if (player !== widePlayer ||
+            ancestors.length !== wideAncestors.length ||
+            ancestors.some((el, i) => el !== wideAncestors[i])) {
+            clearWideLayout();
+            widePlayer = player;
+            wideAncestors = ancestors;
+        }
+
+        wideAncestors.forEach(el => el.classList.add('mdl-wide-ancestor'));
+        widePlayer.classList.add('mdl-wide-player');
+        document.documentElement.classList.add('mdl-wide-active');
+    }
+
+    function updateWideButtons() {
+        document.querySelectorAll('#migu-delay-lock-ui .mdl-wide-toggle').forEach(button => {
+            button.textContent = wideEnabled ? 'Wide ON' : 'Wide OFF';
+            button.classList.toggle('on', wideEnabled);
+            button.setAttribute('aria-pressed', String(wideEnabled));
+        });
+    }
+
+    function toggleWideMode() {
+        wideEnabled = !wideEnabled;
+        localStorage.setItem(KEY_WIDE, String(wideEnabled));
+        syncWideLayout();
+        updateWideButtons();
+    }
+
     function createUI() {
         if (!document.body) {
             return;
@@ -348,7 +416,10 @@
         box.id = 'migu-delay-lock-ui';
 
         box.innerHTML = `
-            <button id="mdl-restore" type="button" title="Expand Delay controller" aria-label="Expand Delay controller">⏱ Delay +</button>
+            <div class="mdl-collapsed-row">
+                <button id="mdl-restore" type="button" title="Expand Delay controller" aria-label="Expand Delay controller">⏱ Delay +</button>
+                <button class="mdl-wide-toggle" type="button" title="Toggle browser-window Wide Mode"></button>
+            </div>
             <div class="mdl-main-row">
                 <span class="mdl-label">Delay</span>
 
@@ -363,6 +434,7 @@
                 <span class="mdl-sec">s</span>
 
                 <button id="mdl-toggle" type="button"></button>
+                <button class="mdl-wide-toggle" type="button" title="Toggle browser-window Wide Mode"></button>
                 <button id="mdl-minimize" type="button" title="Minimize" aria-label="Minimize Delay controller">−</button>
             </div>
 
@@ -477,8 +549,14 @@
             }
         });
 
+        box.querySelectorAll('.mdl-wide-toggle').forEach(button => {
+            button.addEventListener('click', toggleWideMode);
+        });
+
         makeDraggable(box);
         updateToggle();
+        updateWideButtons();
+        syncWideLayout();
     }
 
     function updateToggle() {
@@ -525,6 +603,110 @@
 
                 user-select: none;
                 cursor: move;
+            }
+
+            /* Wide Mode: CSS-only layout; disabling removes the scoped classes. */
+            html.mdl-wide-active,
+            html.mdl-wide-active body {
+                overflow: hidden !important;
+            }
+
+            html.mdl-wide-active .mdl-wide-ancestor {
+                overflow: visible !important;
+                transform: none !important;
+                translate: none !important;
+                rotate: none !important;
+                scale: none !important;
+                perspective: none !important;
+                filter: none !important;
+                backdrop-filter: none !important;
+                contain: none !important;
+                content-visibility: visible !important;
+                will-change: auto !important;
+                clip-path: none !important;
+                isolation: auto !important;
+                opacity: 1 !important;
+                z-index: 2147483646 !important;
+            }
+
+            html.mdl-wide-active .mdl-wide-player {
+                position: fixed !important;
+                inset: 0 !important;
+                width: 100vw !important;
+                height: 100vh !important;
+                height: 100dvh !important;
+                min-width: 0 !important;
+                min-height: 0 !important;
+                max-width: none !important;
+                max-height: none !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                box-sizing: border-box !important;
+                aspect-ratio: auto !important;
+                transform: none !important;
+                translate: none !important;
+                overflow: hidden !important;
+                background: #000 !important;
+                z-index: 2147483646 !important;
+            }
+
+            html.mdl-wide-active .mdl-wide-player .video-wrapper,
+            html.mdl-wide-active .mdl-wide-player .mg_player_wrapper {
+                position: absolute !important;
+                inset: 0 !important;
+                width: 100% !important;
+                height: 100% !important;
+                max-width: none !important;
+                max-height: none !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                transform: none !important;
+                aspect-ratio: auto !important;
+            }
+
+            html.mdl-wide-active .mdl-wide-player video,
+            html.mdl-wide-active video.mdl-wide-player {
+                width: 100% !important;
+                height: 100% !important;
+                max-width: none !important;
+                max-height: none !important;
+                object-fit: contain !important;
+                object-position: center !important;
+            }
+
+            #migu-delay-lock-ui .mdl-collapsed-row {
+                display: none;
+                align-items: center;
+                gap: 8px;
+            }
+
+            #migu-delay-lock-ui.mdl-minimized .mdl-collapsed-row {
+                display: flex;
+            }
+
+            #migu-delay-lock-ui .mdl-wide-toggle {
+                border: 0;
+                border-radius: 8px;
+                padding: 9px 12px;
+                background: #3a3a42;
+                color: #fff;
+                font-size: 20px;
+                font-weight: bold;
+                white-space: nowrap;
+                cursor: pointer;
+            }
+
+            #migu-delay-lock-ui .mdl-wide-toggle.on {
+                background: #316bd6;
+            }
+
+            #migu-delay-lock-ui .mdl-wide-toggle:hover {
+                filter: brightness(1.15);
+            }
+
+            #migu-delay-lock-ui.mdl-minimized .mdl-wide-toggle {
+                font-size: 16px;
+                padding: 5px 8px;
             }
 
             #migu-delay-lock-ui.mdl-minimized {
@@ -734,6 +916,8 @@
         }, 500);
 
         setInterval(watchdog, 1000);
+        setInterval(syncWideLayout, 500);
+        document.addEventListener('fullscreenchange', syncWideLayout);
 
         const observer = new MutationObserver(() => {
             createUI();
